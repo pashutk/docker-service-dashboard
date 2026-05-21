@@ -250,6 +250,60 @@
         border-color: var(--error-line);
       }
 
+      .search-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .search-input {
+        flex: 1;
+        min-width: 0;
+        padding: 10px 14px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background: var(--surface-strong);
+        color: var(--text);
+        font: inherit;
+        font-size: 0.95rem;
+        outline: none;
+        transition: border-color 120ms ease, box-shadow 120ms ease;
+      }
+
+      .search-input::placeholder {
+        color: var(--muted);
+      }
+
+      .search-input:focus {
+        border-color: var(--brand);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 15%, transparent);
+      }
+
+      .search-clear {
+        display: none;
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--surface-strong);
+        color: var(--muted);
+        cursor: pointer;
+        font-size: 1.1rem;
+        line-height: 1;
+        align-items: center;
+        justify-content: center;
+        transition: background 120ms ease;
+      }
+
+      .search-clear:hover {
+        background: var(--pill-bg);
+      }
+
+      .search-clear.visible {
+        display: inline-flex;
+      }
+
       @keyframes cardIn {
         from {
           opacity: 0;
@@ -288,6 +342,16 @@
             <div class="stat">Loading</div>
           </div>
         </div>
+        <div class="search-row">
+          <input
+            type="search"
+            id="search-input"
+            class="search-input"
+            placeholder="Search services…"
+            autocomplete="off"
+          />
+          <button type="button" id="search-clear" class="search-clear" aria-label="Clear search">✕</button>
+        </div>
         <div>
           <h1>Service Dashboard</h1>
           <p class="subtitle">Published Docker services on <strong>m920q.local</strong>.</p>
@@ -299,7 +363,11 @@
     <script>
       const servicesRoot = document.getElementById("services");
       const statsRoot = document.getElementById("stats");
+      const searchInput = document.getElementById("search-input");
+      const searchClear = document.getElementById("search-clear");
       const isFilePreview = window.location.protocol === "file:";
+      let currentConfig = null;
+
       const demoConfig = {
         defaultHost: "m920q.local",
         services: [
@@ -348,15 +416,19 @@
         `;
       }
 
-      function renderServices(config) {
-        const services = Array.isArray(config.services) ? config.services : [];
+      function renderServices(config, filtered) {
+        const allServices = Array.isArray(config.services) ? config.services : [];
+        const services = filtered !== undefined ? filtered : allServices;
+        currentConfig = config;
         const hosts = new Set(
-          services.map((service) => service.host || config.defaultHost).filter(Boolean)
+          allServices.map((service) => service.host || config.defaultHost).filter(Boolean)
         );
         const showHost = hosts.size > 1;
-        renderStats(services, config.defaultHost);
+        if (filtered === undefined) {
+          renderStats(services, config.defaultHost);
+        }
 
-        if (!services.length) {
+        if (!services.length && filtered === undefined) {
           servicesRoot.innerHTML =
             '<div class="empty">No published Docker ports were found.</div>';
           return;
@@ -388,6 +460,51 @@
           .join("");
       }
 
+      function filterServices(services, query) {
+        if (!query) return services;
+        const q = query.toLowerCase().trim();
+        if (!q) return services;
+        return services.filter((service) => {
+          const fields = [
+            service.name,
+            service.description,
+            service.host,
+            service.protocol,
+            String(service.port),
+          ];
+          return fields.some((field) =>
+            String(field).toLowerCase().includes(q)
+          );
+        });
+      }
+
+      function escapeHtml(text) {
+        const div = document.createElement("div");
+        div.textContent = text;
+        return div.innerHTML;
+      }
+
+      function applyFilter(query) {
+        if (!currentConfig) return;
+        const services = currentConfig.services || [];
+        const filtered = filterServices(services, query);
+
+        // Toggle clear button visibility
+        searchClear.classList.toggle("visible", query.length > 0);
+
+        // Update stats to reflect filtered count
+        renderStats(filtered, currentConfig.defaultHost);
+
+        if (!filtered.length && query) {
+          servicesRoot.innerHTML =
+            `<div class="empty">No services match "${escapeHtml(query)}".</div>`;
+          return;
+        }
+
+        // Re-render with filtered data
+        renderServices(currentConfig, filtered);
+      }
+
       function renderError() {
         statsRoot.innerHTML = '<div class="stat">Unavailable</div>';
         servicesRoot.innerHTML =
@@ -395,8 +512,18 @@
       }
 
       function loadServices() {
+        // Wire up search listeners
+        searchInput.addEventListener("input", () => {
+          applyFilter(searchInput.value);
+        });
+
+        searchClear.addEventListener("click", () => {
+          searchInput.value = "";
+          searchInput.focus();
+          applyFilter("");
+        });
+
         if (isFilePreview) {
-          renderStats(demoConfig.services, demoConfig.defaultHost);
           renderServices(demoConfig);
           return Promise.resolve();
         }
